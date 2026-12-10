@@ -48,6 +48,6 @@
         <PackageReference Include="Soenneker.Managers.Runners" Version="11.0.2819" />
         <PackageReference Include="Soenneker.OpenApi.Fixer" Version="11.0.475" />
         <PackageReference Include="Soenneker.Utils.Delay" Version="11.0.118" />
-        <PackageReference Include="Soenneker.Utils.File.Download" Version="11.0.1909" />
+        <PackageReference Include="Soenneker.Utils.File.Download" Version="11.0.1910" />
     </ItemGroup>
 </Project>
