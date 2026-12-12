@@ -190,6 +190,11 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
             string text = await _fileUtil.Read(file, cancellationToken: cancellationToken);
             string original = text;
 
+            // Kiota cannot substitute raw bytes into the base64 finding ID path segment.
+            if (Path.GetFileName(file) == "FindingsRequestBuilder.cs" && text.Contains("this[byte[] position]"))
+                text = text.Replace("urlTplParams.Add(\"findingId\", position);",
+                                    "urlTplParams.Add(\"findingId\", global::System.Convert.ToBase64String(position));");
+
             // 1) Prefix any public property starting with a digit
             text = propDeclRx.Replace(text, m => $"public {m.Groups[1].Value} N{m.Groups[2].Value}");
 

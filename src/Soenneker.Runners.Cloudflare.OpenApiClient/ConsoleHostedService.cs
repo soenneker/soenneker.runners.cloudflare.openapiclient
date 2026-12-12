@@ -43,11 +43,16 @@ public class ConsoleHostedService : IHostedService
 
                 try
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     await _fileOperationsUtil.Process(cancellationToken);
 
                     _logger.LogInformation("Complete!");
 
                     _exitCode = 0;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    _exitCode = 130;
                 }
                 catch (Exception e)
                 {
@@ -64,7 +69,7 @@ public class ConsoleHostedService : IHostedService
                     // Stop the application once the work is done
                     _appLifetime.StopApplication();
                 }
-            }, cancellationToken);
+            }, CancellationToken.None);
         });
 
         return Task.CompletedTask;
