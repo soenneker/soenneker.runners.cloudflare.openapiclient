@@ -71,40 +71,7 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
         await _openApiFixer.SanitizeGeneratedEnumMembers(Path.Combine(gitDirectory, "src", Constants.Library), cancellationToken).NoSync();
 
         await PostProcessKiotaClient(srcDirectory, cancellationToken);
-        await FixEnumIdToString(srcDirectory, cancellationToken);
-
-        await FixPrimitiveCollectionNullability(srcDirectory, cancellationToken);
-
-        await FixExpiryDefault(srcDirectory, cancellationToken);
-        await FixStringListDefaults(srcDirectory, cancellationToken);
-
-        string projFilePath = Path.Combine(gitDirectory, "src", Constants.Library, $"{Constants.Library}.csproj");
-
-        await _dotnetUtil.Restore(projFilePath, cancellationToken: cancellationToken);
-
         await BuildAndPush(gitDirectory, cancellationToken);
-    }
-
-    private async ValueTask FixStringListDefaults(string srcDirectory, CancellationToken cancellationToken = default)
-    {
-        // Matches: PropertyName = "someValue";
-        // where PropertyName is Headers or ExpectedCodes (add more as needed)
-        var rx = new Regex(@"\b(?<prop>Headers|ExpectedCodes)\s*=\s*""(?<val>[^""]+)""\s*;", RegexOptions.Multiline);
-
-        List<string> csFiles = await _directoryUtil.GetFilesByExtension(srcDirectory, "cs", true, cancellationToken);
-        foreach (string file in csFiles)
-        {
-            string text = await _fileUtil.Read(file, cancellationToken: cancellationToken);
-            string newText = rx.Replace(text, m =>
-            {
-                string prop = m.Groups["prop"].Value;
-                string val = m.Groups["val"].Value;
-                return $"{prop} = new List<string> {{ \"{val}\" }};";
-            });
-
-            if (newText != text)
-                await _fileUtil.Write(file, newText, cancellationToken: cancellationToken);
-        }
     }
 
     /// <summary>
@@ -150,9 +117,8 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
             {
                 try
                 {
-                    List<string> dirFiles = await _directoryUtil.GetFilesByExtension(dir, "", false, cancellationToken);
-                    List<string> subDirs = await _directoryUtil.GetAllDirectories(dir, cancellationToken);
-                    if (dirFiles.Count == 0 && subDirs.Count == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!System.IO.Directory.EnumerateFileSystemEntries(dir).Any())
                     {
                         await _directoryUtil.Delete(dir, cancellationToken);
                         if (_logger.IsEnabled(LogLevel.Information))
@@ -185,6 +151,11 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
             @"\bWrite(?:StringValue|BoolValue|NumberValue|CollectionOfPrimitiveValues<[^>]+>|CollectionOfObjectValues<[^>]+>|ObjectValue<[^>]+>)" +
             @"\(\s*""(?<json>_[A-Za-z0-9_]+)""\s*,\s*(?<name>[0-9]\w*)\s*\)");
 
+        var stringLists = new Regex(@"\b(?<prop>Headers|ExpectedCodes)\s*=\s*""(?<val>[^""]+)""\s*;", RegexOptions.Multiline);
+        var enumId = new Regex(@"Id\s*=\s*global::[A-Za-z0-9_.]+?\.(?<idMember>\w+);", RegexOptions.Multiline);
+        var expiry = new Regex(@"Expiry\s*=\s*""[^""]*""\s*;", RegexOptions.Multiline);
+        var primitives = new Regex(@"GetCollectionOfPrimitiveValues<double\?>\(\)\?\.AsList\(\)\s*is\s*List<double>\s*(?<var>\w+)\)", RegexOptions.Singleline);
+
         foreach (string file in csFiles)
         {
             string text = await _fileUtil.Read(file, cancellationToken: cancellationToken);
@@ -202,59 +173,22 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
             text = deserRx.Replace(text, m => $"{{ \"{m.Groups["json"].Value}\", n => {{ N{m.Groups["name"].Value}");
 
             // 3) In Serialize, use new name but still write original JSON key
-            text = writeRx.Replace(text, m => $"{m.Value.Substring(0, m.Value.IndexOf('(') + 1)}\"{m.Groups["json"].Value}\", N{m.Groups["name"].Value})");
+            text = writeRx.Replace(text, m => $"{m.ValueSpan[..(m.ValueSpan.IndexOf('(') + 1)]}\"{m.Groups["json"].Value}\", N{m.Groups["name"].Value})");
+
+            // Preserve transformation order while reading and writing each source file only once.
+            if (text.Contains("global::", StringComparison.Ordinal))
+                text = enumId.Replace(text, static m => $"Id = \"{m.Groups["idMember"].Value.ToLowerInvariant()}\";");
+            if (text.Contains("GetCollectionOfPrimitiveValues<double?>", StringComparison.Ordinal))
+                text = primitives.Replace(text, "GetCollectionOfPrimitiveValues<double?>()?.AsList() is List<double?> ${var})");
+            if (text.Contains("Expiry", StringComparison.Ordinal))
+                text = expiry.Replace(text, "Expiry = DateTimeOffset.Now.AddMinutes(30);");
+            if (text.Contains("Headers", StringComparison.Ordinal) || text.Contains("ExpectedCodes", StringComparison.Ordinal))
+                text = stringLists.Replace(text, "${prop} = new List<string> { \"${val}\" };");
 
             if (text != original)
                 await _fileUtil.Write(file, text, cancellationToken: cancellationToken);
         }
     }
-
-    private async ValueTask FixEnumIdToString(string srcDirectory, CancellationToken cancellationToken = default)
-    {
-        var rx = new Regex(@"Id\s*=\s*global::[A-Za-z0-9_.]+?\.(?<idMember>\w+);", RegexOptions.Multiline);
-        List<string> csFiles = await _directoryUtil.GetFilesByExtension(srcDirectory, "cs", true, cancellationToken);
-        foreach (string file in csFiles)
-        {
-            string text = await _fileUtil.Read(file, cancellationToken: cancellationToken);
-            string replaced = rx.Replace(text, m => $"Id = \"{m.Groups["idMember"].Value.ToLowerInvariant()}\";");
-            if (replaced != text)
-                await _fileUtil.Write(file, replaced, cancellationToken: cancellationToken);
-        }
-    }
-
-    /// <summary>
-    /// Replace Expiry = "Now + 30 minutes"; with a real DateTimeOffset.Now.AddMinutes(30)
-    /// </summary>
-    private async ValueTask FixExpiryDefault(string srcDirectory, CancellationToken cancellationToken = default)
-    {
-        // Matches any Expiry assignment in the parameterless ctor
-        var rx = new Regex(@"Expiry\s*=\s*""[^""]*""\s*;", RegexOptions.Multiline);
-
-        List<string> csFiles = await _directoryUtil.GetFilesByExtension(srcDirectory, "cs", true, cancellationToken);
-        foreach (string file in csFiles)
-        {
-            string text = await _fileUtil.Read(file, cancellationToken: cancellationToken);
-            string newText = rx.Replace(text, "Expiry = DateTimeOffset.Now.AddMinutes(30);");
-            if (newText != text)
-                await _fileUtil.Write(file, newText, cancellationToken: cancellationToken);
-        }
-    }
-
-    private async ValueTask FixPrimitiveCollectionNullability(string srcDirectory, CancellationToken cancellationToken = default)
-    {
-        var rx = new Regex(@"GetCollectionOfPrimitiveValues<double\?>\(\)\?\.AsList\(\)\s*is\s*List<double>\s*(?<var>\w+)\)", RegexOptions.Singleline);
-
-        List<string> csFiles = await _directoryUtil.GetFilesByExtension(srcDirectory, "cs", true, cancellationToken);
-        foreach (string file in csFiles)
-        {
-            string text = await _fileUtil.Read(file, cancellationToken: cancellationToken);
-            string newText = rx.Replace(text, m => $"GetCollectionOfPrimitiveValues<double?>()?.AsList() is List<double?> {m.Groups["var"].Value})");
-
-            if (newText != text)
-                await _fileUtil.Write(file, newText, cancellationToken: cancellationToken);
-        }
-    }
-
 
     private async ValueTask BuildAndPush(string gitDirectory, CancellationToken cancellationToken)
     {
