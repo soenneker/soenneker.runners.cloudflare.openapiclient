@@ -45,9 +45,9 @@
         <PackageReference Include="Soenneker.Extensions.LoggerConfiguration" Version="11.0.1516" />
         <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
         <PackageReference Include="Soenneker.Kiota.Util" Version="11.0.237" />
-        <PackageReference Include="Soenneker.Managers.Runners" Version="11.0.2854" />
+        <PackageReference Include="Soenneker.Managers.Runners" Version="11.0.2856" />
         <PackageReference Include="Soenneker.OpenApi.Fixer" Version="11.0.491" />
         <PackageReference Include="Soenneker.Utils.Delay" Version="11.0.121" />
-        <PackageReference Include="Soenneker.Utils.File.Download" Version="11.0.1934" />
+        <PackageReference Include="Soenneker.Utils.File.Download" Version="11.0.1936" />
     </ItemGroup>
 </Project>
