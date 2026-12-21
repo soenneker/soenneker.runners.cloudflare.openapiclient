@@ -10,7 +10,6 @@ using Soenneker.Utils.File.Download.Abstract;
 using System;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Soenneker.Utils.Directory.Abstract;
@@ -23,6 +22,11 @@ namespace Soenneker.Runners.Cloudflare.OpenApiClient.Utils;
 ///<inheritdoc cref="IFileOperationsUtil"/>
 public sealed class FileOperationsUtil : IFileOperationsUtil
 {
+    private static readonly Action<ILogger, string, Exception?> _fileDeleted =
+        LoggerMessage.Define<string>(LogLevel.Information, default, "Deleted file: {FilePath}");
+    private static readonly Action<ILogger, string, Exception?> _directoryDeleted =
+        LoggerMessage.Define<string>(LogLevel.Information, default, "Deleted empty directory: {DirectoryPath}");
+
     private readonly ILogger<FileOperationsUtil> _logger;
     private readonly IGitUtil _gitUtil;
     private readonly IDotnetUtil _dotnetUtil;
@@ -68,7 +72,7 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
         await DeleteAllExceptCsproj(srcDirectory, cancellationToken);
 
         await _kiotaUtil.Generate(fixedFilePath, "CloudflareOpenApiClient", Constants.Library, gitDirectory, cancellationToken).NoSync();
-        await _openApiFixer.SanitizeGeneratedEnumMembers(Path.Combine(gitDirectory, "src", Constants.Library), cancellationToken).NoSync();
+        await _openApiFixer.SanitizeGeneratedEnumMembers(srcDirectory, cancellationToken).NoSync();
 
         await PostProcessKiotaClient(srcDirectory, cancellationToken);
         await BuildAndPush(gitDirectory, cancellationToken);
@@ -99,8 +103,7 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
                     try
                     {
                         await _fileUtil.Delete(file, ignoreMissing: true, log: false, cancellationToken);
-                        if (_logger.IsEnabled(LogLevel.Information))
-                            _logger.LogInformation("Deleted file: {FilePath}", file);
+                        _fileDeleted(_logger, file, null);
                     }
                     catch (Exception ex)
                     {
@@ -121,8 +124,7 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
                     if (!System.IO.Directory.EnumerateFileSystemEntries(dir).Any())
                     {
                         await _directoryUtil.Delete(dir, cancellationToken);
-                        if (_logger.IsEnabled(LogLevel.Information))
-                            _logger.LogInformation("Deleted empty directory: {DirectoryPath}", dir);
+                        _directoryDeleted(_logger, dir, null);
                     }
                 }
                 catch (Exception ex)
@@ -142,48 +144,10 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
     {
         List<string> csFiles = await _directoryUtil.GetFilesByExtension(srcDirectory, "cs", true, cancellationToken);
 
-        // Regex to find properties whose name starts with a digit
-        var propDeclRx = new Regex(@"public\s+([\w<>,\?\[\]]+)\s+([0-9]\w*)");
-        // Regex to fix GetFieldDeserializers entries
-        var deserRx = new Regex(@"\{\s*""(?<json>_[A-Za-z0-9_]+)""\s*,\s*n\s*=>\s*\{\s*(?<name>[0-9]\w*)");
-        // Regex to fix all Write*Value calls in Serialize
-        var writeRx = new Regex(
-            @"\bWrite(?:StringValue|BoolValue|NumberValue|CollectionOfPrimitiveValues<[^>]+>|CollectionOfObjectValues<[^>]+>|ObjectValue<[^>]+>)" +
-            @"\(\s*""(?<json>_[A-Za-z0-9_]+)""\s*,\s*(?<name>[0-9]\w*)\s*\)");
-
-        var stringLists = new Regex(@"\b(?<prop>Headers|ExpectedCodes)\s*=\s*""(?<val>[^""]+)""\s*;", RegexOptions.Multiline);
-        var enumId = new Regex(@"Id\s*=\s*global::[A-Za-z0-9_.]+?\.(?<idMember>\w+);", RegexOptions.Multiline);
-        var expiry = new Regex(@"Expiry\s*=\s*""[^""]*""\s*;", RegexOptions.Multiline);
-        var primitives = new Regex(@"GetCollectionOfPrimitiveValues<double\?>\(\)\?\.AsList\(\)\s*is\s*List<double>\s*(?<var>\w+)\)", RegexOptions.Singleline);
-
         foreach (string file in csFiles)
         {
-            string text = await _fileUtil.Read(file, cancellationToken: cancellationToken);
-            string original = text;
-
-            // Kiota cannot substitute raw bytes into the base64 finding ID path segment.
-            if (Path.GetFileName(file) == "FindingsRequestBuilder.cs" && text.Contains("this[byte[] position]"))
-                text = text.Replace("urlTplParams.Add(\"findingId\", position);",
-                                    "urlTplParams.Add(\"findingId\", global::System.Convert.ToBase64String(position));");
-
-            // 1) Prefix any public property starting with a digit
-            text = propDeclRx.Replace(text, m => $"public {m.Groups[1].Value} N{m.Groups[2].Value}");
-
-            // 2) In deserializer, assign into the new name but keep JSON key
-            text = deserRx.Replace(text, m => $"{{ \"{m.Groups["json"].Value}\", n => {{ N{m.Groups["name"].Value}");
-
-            // 3) In Serialize, use new name but still write original JSON key
-            text = writeRx.Replace(text, m => $"{m.ValueSpan[..(m.ValueSpan.IndexOf('(') + 1)]}\"{m.Groups["json"].Value}\", N{m.Groups["name"].Value})");
-
-            // Preserve transformation order while reading and writing each source file only once.
-            if (text.Contains("global::", StringComparison.Ordinal))
-                text = enumId.Replace(text, static m => $"Id = \"{m.Groups["idMember"].Value.ToLowerInvariant()}\";");
-            if (text.Contains("GetCollectionOfPrimitiveValues<double?>", StringComparison.Ordinal))
-                text = primitives.Replace(text, "GetCollectionOfPrimitiveValues<double?>()?.AsList() is List<double?> ${var})");
-            if (text.Contains("Expiry", StringComparison.Ordinal))
-                text = expiry.Replace(text, "Expiry = DateTimeOffset.Now.AddMinutes(30);");
-            if (text.Contains("Headers", StringComparison.Ordinal) || text.Contains("ExpectedCodes", StringComparison.Ordinal))
-                text = stringLists.Replace(text, "${prop} = new List<string> { \"${val}\" };");
+            string original = await _fileUtil.Read(file, cancellationToken: cancellationToken);
+            string text = ClientSourceRewriter.Rewrite(file, original);
 
             if (text != original)
                 await _fileUtil.Write(file, text, cancellationToken: cancellationToken);

@@ -35,44 +35,50 @@ public class ConsoleHostedService : IHostedService
     /// <returns>A task that represents the asynchronous operation.</returns>
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
-        _appLifetime.ApplicationStarted.Register(() =>
+        _appLifetime.ApplicationStarted.Register(static state =>
         {
-            Task.Run(async () =>
-            {
-                _logger.LogInformation("Running console hosted service ...");
-
-                try
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    await _fileOperationsUtil.Process(cancellationToken);
-
-                    _logger.LogInformation("Complete!");
-
-                    _exitCode = 0;
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    _exitCode = 130;
-                }
-                catch (Exception e)
-                {
-                    if (Debugger.IsAttached)
-                        Debugger.Break();
-
-                    _logger.LogError(e, "Unhandled exception");
-
-                    await DelayUtil.Delay(2000, _logger, cancellationToken);
-                    _exitCode = 1;
-                }
-                finally
-                {
-                    // Stop the application once the work is done
-                    _appLifetime.StopApplication();
-                }
-            }, CancellationToken.None);
-        });
+            var (service, token) = ((ConsoleHostedService, CancellationToken))state!;
+            _ = service.RunAsync(token);
+        }, (this, cancellationToken));
 
         return Task.CompletedTask;
+    }
+
+    private async Task RunAsync(CancellationToken cancellationToken)
+    {
+        // Yield off the host's startup callback without wrapping the asynchronous work in Task.Run.
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
+        _logger.LogInformation("Running console hosted service ...");
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await _fileOperationsUtil.Process(cancellationToken);
+
+            _logger.LogInformation("Complete!");
+
+            _exitCode = 0;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _exitCode = 130;
+        }
+        catch (Exception e)
+        {
+            if (Debugger.IsAttached)
+                Debugger.Break();
+
+            _logger.LogError(e, "Unhandled exception");
+
+            await DelayUtil.Delay(2000, _logger, cancellationToken);
+            _exitCode = 1;
+        }
+        finally
+        {
+            // Stop the application once the work is done
+            _appLifetime.StopApplication();
+        }
     }
 
     /// <summary>
