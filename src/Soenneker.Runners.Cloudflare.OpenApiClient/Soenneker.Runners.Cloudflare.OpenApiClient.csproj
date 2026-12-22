@@ -48,7 +48,7 @@
         <PackageReference Include="Soenneker.Managers.Runners" Version="11.0.2891" />
         <PackageReference Include="Soenneker.OpenApi.Fixer" Version="11.0.506" />
         <PackageReference Include="Soenneker.Utils.Delay" Version="11.0.124" />
-        <PackageReference Include="Soenneker.Utils.File.Download" Version="11.0.1956" />
+        <PackageReference Include="Soenneker.Utils.File.Download" Version="11.0.1959" />
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Soenneker.Runners.Cloudflare.OpenApiClient.Tests" />
