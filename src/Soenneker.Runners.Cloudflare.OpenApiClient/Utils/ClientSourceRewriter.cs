@@ -28,11 +28,18 @@ internal static partial class ClientSourceRewriter
     [GeneratedRegex(@"GetCollectionOfPrimitiveValues<double\?>\(\)\?\.AsList\(\)\s*is\s*List<double>\s*(?<var>\w+)\)", RegexOptions.Singleline)]
     private static partial Regex Primitives();
 
+    [GeneratedRegex(@"\.Item_EscapedRequestBuilder Item\b")]
+    private static partial Regex ItemProperty();
+
     internal static string Rewrite(string file, string text)
     {
         if (Path.GetFileName(file.AsSpan()).SequenceEqual("FindingsRequestBuilder.cs") && text.Contains("this[byte[] position]"))
             text = text.Replace("urlTplParams.Add(\"findingId\", position);",
                                 "urlTplParams.Add(\"findingId\", global::System.Convert.ToBase64String(position));");
+
+        // C# reserves the metadata name Item for the indexed operation lookup.
+        if (text.Contains("this[string position]", StringComparison.Ordinal))
+            text = ItemProperty().Replace(text, ".Item_EscapedRequestBuilder ItemEscaped");
 
         text = NumericProperty().Replace(text, "public $1 N$2");
 

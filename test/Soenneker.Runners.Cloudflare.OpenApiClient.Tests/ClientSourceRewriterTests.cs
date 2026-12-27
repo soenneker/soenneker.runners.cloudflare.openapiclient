@@ -6,6 +6,17 @@ namespace Soenneker.Runners.Cloudflare.OpenApiClient.Tests;
 public sealed class ClientSourceRewriterTests
 {
     [Test]
+    public async Task Escapes_item_property_only_when_an_indexer_exists()
+    {
+        const string property = "public Operations.Item_EscapedRequestBuilder Item";
+        const string indexer = "public Operations.WithOperationItemRequestBuilder this[string position]";
+        string result = ClientSourceRewriter.Rewrite("OperationsRequestBuilder.cs", property + "\n" + indexer);
+        await Assert.That(result).IsEqualTo(property + "Escaped\n" + indexer);
+        await Assert.That(ClientSourceRewriter.Rewrite("OperationsRequestBuilder.cs", result)).IsEqualTo(result);
+        await Assert.That(ClientSourceRewriter.Rewrite("Other.cs", property)).IsEqualTo(property);
+    }
+
+    [Test]
     public async Task Numeric_members_keep_their_wire_names()
     {
         const string source = """

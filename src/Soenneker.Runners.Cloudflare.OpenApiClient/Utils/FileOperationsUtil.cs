@@ -9,6 +9,8 @@ using Soenneker.Utils.Environment;
 using Soenneker.Utils.File.Download.Abstract;
 using System;
 using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Soenneker.Utils.Directory.Abstract;
@@ -64,6 +66,7 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
         string fixedFilePath = Path.Combine(gitDirectory, "fixed.json");
 
         await _openApiFixer.Fix(filePath, fixedFilePath, cancellationToken);
+        await NormalizeObservabilityFilters(fixedFilePath, cancellationToken);
 
         string srcDirectory = Path.Combine(gitDirectory, "src", Constants.Library);
 
@@ -74,6 +77,31 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
 
         await PostProcessKiotaClient(srcDirectory, cancellationToken);
         await BuildAndPush(gitDirectory, cancellationToken);
+    }
+
+    private async ValueTask NormalizeObservabilityFilters(string path, CancellationToken cancellationToken)
+    {
+        JsonNode document = JsonNode.Parse(await _fileUtil.Read(path, cancellationToken: cancellationToken))!;
+        JsonObject schemas = document["components"]!["schemas"]!.AsObject();
+        bool changed = false;
+        // Cloudflare repeats the group/leaf union inline with more detailed descriptions.
+        // Kiota cannot use the referenced union as a base class for that same union.
+        foreach (var (_, node) in schemas)
+        {
+            if (node is not JsonObject filter || filter["allOf"] is not JsonArray { Count: 2 } parts ||
+                parts[0]?["$ref"]?.ToString() != "#/components/schemas/WorkersObservabilityFilterNode" ||
+                parts[1] is not JsonObject detail || detail["anyOf"] is not JsonArray { Count: 2 } choices ||
+                choices[1]?["$ref"]?.ToString() != "#/components/schemas/WorkersObservabilityFilterLeaf")
+                continue;
+
+            filter.Remove("allOf");
+            foreach (var (key, value) in detail)
+                filter[key] = value?.DeepClone();
+            changed = true;
+        }
+
+        if (changed)
+            await _fileUtil.Write(path, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), cancellationToken: cancellationToken);
     }
 
     /// <summary>
