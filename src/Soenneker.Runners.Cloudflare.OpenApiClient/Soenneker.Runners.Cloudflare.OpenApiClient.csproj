@@ -42,13 +42,13 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Extensions.LoggerConfiguration" Version="11.0.1546" />
+        <PackageReference Include="Soenneker.Extensions.LoggerConfiguration" Version="11.0.1547" />
         <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
-        <PackageReference Include="Soenneker.Kiota.Util" Version="11.0.253" />
-        <PackageReference Include="Soenneker.Managers.Runners" Version="11.0.2915" />
+        <PackageReference Include="Soenneker.Kiota.Util" Version="11.0.254" />
+        <PackageReference Include="Soenneker.Managers.Runners" Version="11.0.2916" />
         <PackageReference Include="Soenneker.OpenApi.Fixer" Version="11.0.522" />
         <PackageReference Include="Soenneker.Utils.Delay" Version="11.0.126" />
-        <PackageReference Include="Soenneker.Utils.File.Download" Version="11.0.1971" />
+        <PackageReference Include="Soenneker.Utils.File.Download" Version="11.0.1972" />
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Soenneker.Runners.Cloudflare.OpenApiClient.Tests" />
