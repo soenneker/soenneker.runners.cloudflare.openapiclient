@@ -42,10 +42,10 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Extensions.LoggerConfiguration" Version="11.0.1552" />
+        <PackageReference Include="Soenneker.Extensions.LoggerConfiguration" Version="11.0.1553" />
         <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
         <PackageReference Include="Soenneker.Kiota.Util" Version="11.0.258" />
-        <PackageReference Include="Soenneker.Managers.Runners" Version="11.0.2926" />
+        <PackageReference Include="Soenneker.Managers.Runners" Version="11.0.2928" />
         <PackageReference Include="Soenneker.OpenApi.Fixer" Version="11.0.527" />
         <PackageReference Include="Soenneker.Utils.Delay" Version="11.0.128" />
         <PackageReference Include="Soenneker.Utils.File.Download" Version="11.0.1976" />
